@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <title>swerve: serve a local folder in your browser, with live reload</title>
+  <meta
+    name="description"
+    content="Pick a folder and swerve serves it as a website in your browser, with live reload. No CLI, no install, no server."
+  />
+  <link
+    rel="icon"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M2 0H30V2H32V30H30V32H2V30H0V2H2Z' fill='%230b8a3e'/%3E%3Cpath d='M4 7h9l2.5 3H26v6H4z' fill='%23fff' opacity='.55'/%3E%3Cpath d='M2 14h28l-3 12H5z' fill='%23fff'/%3E%3C/svg%3E"
+  />
+  <style>
+    :root {
+      --paper: #fff;
+      --ink: #000;
+      --dim: #666;
+      --accent: #0b8a3e;
+      --on-accent: #fff;
+      --link: #0645d6;
+      --err: #d00;
+      --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --paper: #000;
+        --ink: #fff;
+        --dim: #999;
+        --accent: #3ddc84;
+        --link: #7ab7ff;
+        --on-accent: #000;
+        --err: #ff5555;
+      }
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font: 18px/1.6 var(--sans);
+    }
+    main {
+      max-width: 44rem;
+      margin: 0 auto;
+      padding: 3rem 1.5rem 4rem;
+    }
+    a,
+    button {
+      color: var(--link);
+      text-underline-offset: 0.2em;
+    }
+    a {
+      text-decoration-thickness: 2px;
+    }
+    a:hover,
+    button:hover {
+      text-decoration-color: var(--accent);
+    }
+    code {
+      font-family: var(--mono);
+      font-size: 0.85em;
+      border-bottom: 1px dashed var(--dim);
+    }
+
+    h1 {
+      font: 700 clamp(2rem, 7vw, 3.2rem)/1.05 var(--sans);
+      letter-spacing: -0.03em;
+      margin: 0 0 1rem;
+    }
+    h1 a {
+      color: inherit;
+      text-decoration: none;
+    }
+    .lede {
+      font-size: 1.25rem;
+      max-width: 34rem;
+      margin: 0 0 1rem;
+    }
+    h2 {
+      font: 700 1.3rem/1.2 var(--sans);
+      margin: 3rem 0 1rem;
+    }
+
+    .panel {
+      margin: 0 0 2.5rem;
+    }
+    .panel p {
+      margin: 0;
+    }
+    .state,
+    .err {
+      font-size: 1.6rem;
+      font-weight: 600;
+      line-height: 1.25;
+      letter-spacing: -0.02em;
+    }
+    .err {
+      color: var(--err);
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.6rem 1.5rem;
+      margin-top: 1.1rem;
+    }
+    /* actions read as links */
+    button {
+      font: inherit;
+      padding: 0;
+      background: none;
+      border: 0;
+      text-decoration: underline;
+      cursor: pointer;
+    }
+    button svg {
+      width: 2rem;
+      height: auto;
+      margin-right: 0.6rem;
+    }
+    button.primary {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.7rem 1.25rem;
+      background: var(--accent);
+      color: var(--on-accent);
+      font-weight: 600;
+      text-decoration: none;
+      border-bottom: 3px solid color-mix(in srgb, var(--accent) 60%, #000);
+    }
+    button.primary:hover {
+      background: var(--ink);
+      color: var(--paper);
+      border-bottom-color: var(--ink);
+    }
+    button.primary:active {
+      transform: translateY(2px);
+      border-bottom-width: 1px;
+    }
+
+    ul {
+      padding-left: 1.2rem;
+    }
+    li {
+      margin: 0.5rem 0;
+    }
+
+    footer {
+      margin-top: 4rem;
+      font: 0.8rem var(--mono);
+      color: var(--dim);
+    }
+  </style>
+
+  <template id="folder-icon">
+    <svg viewBox="2 7 28 19" aria-hidden="true">
+      <path d="M4 7h9l2.5 3H26v6H4z" fill="currentColor" opacity=".55" />
+      <path d="M2 14h28l-3 12H5z" fill="currentColor" />
+    </svg>
+  </template>
+
+  <main>
+    <h1><a href="/">swerve</a></h1>
+    <section class="panel" aria-live="polite">
+      <p class="state" id="state" hidden>Starting</p>
+      <noscript>
+        <p class="err">
+          Needs JavaScript to register the service worker and pick a folder.
+        </p>
+      </noscript>
+      <p class="err" id="unsupported" hidden>
+        Needs
+        <a href="https://caniuse.com/serviceworkers">service workers</a> and the
+        <a href="https://caniuse.com/native-filesystem-api"
+          >File System Access API</a
+        >. Try a Chromium-based browser.
+      </p>
+      <div class="row" id="actions"></div>
+    </section>
+
+    <p class="lede">
+      Like <code>python -m http.server</code>, but in the browser. Pick a folder
+      and it is served as a website, with live reload.
+    </p>
+
+    <p>
+      Nothing is installed or uploaded. After your first visit, a service worker
+      serves your folder from this browser.
+    </p>
+
+    <h2>Notes</h2>
+    <ul>
+      <li>
+        Chromium-based browsers only. Firefox and Safari lack
+        <code>showDirectoryPicker</code>.
+      </li>
+      <li>
+        Files are read-only: <code>GET</code> and <code>HEAD</code>, with range
+        requests for media. A folder without <code>index.html</code> gets a
+        listing.
+      </li>
+      <li>
+        <code>/~swerve/</code> is this page. Use it to change folder, or to
+        grant access again, which Chromium can ask for after a restart.
+      </li>
+      <li>
+        Open pages reload when files change. Served HTML gets a small script
+        that uses <code>FileSystemObserver</code>.
+      </li>
+      <li>
+        After an hour without a request, swerve forgets the folder. Open tabs
+        don't count as activity and reload to this page when it happens. To do
+        it sooner, open <code>/~swerve/off</code> or add <code>?exit</code> to
+        the URL of any served page. Both work offline.
+      </li>
+      <li>Pages that load resources from other origins won't work offline.</li>
+    </ul>
+
+    <footer>
+      made by <a href="https://sidvishnoi.com/?ref=swerve">Sid Vishnoi</a> ·
+      <a href="https://github.com/sidvishnoi/swerve">source on GitHub</a>
+    </footer>
+  </main>
+
+  <script type="module">
+    // @ts-check
+    const $ = (id) => document.getElementById(id);
+    function setStatus(text) {
+      $("state").textContent = text;
+    }
+
+    /** @template T @param {IDBRequest<T>} request @returns {Promise<T>} */
+    function promisify(request) {
+      return new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    }
+
+    const req = indexedDB.open("swerve", 1);
+    req.onupgradeneeded = () => {
+      req.result.createObjectStore("kv");
+    };
+    const dbPromise = promisify(req);
+
+    /**
+     * @template T
+     * @param {IDBTransactionMode} mode
+     * @param {(store: IDBObjectStore) => IDBRequest<T>} run
+     * @returns {Promise<T>}
+     */
+    async function withStore(mode, run) {
+      const db = await dbPromise;
+      const store = db.transaction("kv", mode).objectStore("kv");
+      return promisify(run(store));
+    }
+
+    /**
+     * @param {string} label
+     * @param {() => void | Promise<void>} onclick
+     */
+    function addButton(label, onclick, { primary = false, icon = false } = {}) {
+      const b = document.createElement("button");
+      b.textContent = label;
+      b.onclick = onclick;
+      if (primary) b.className = "primary";
+      if (icon) b.prepend($("folder-icon").content.cloneNode(true));
+      $("actions").append(b);
+    }
+
+    if (!("serviceWorker" in navigator) || !window.showDirectoryPicker) {
+      $("unsupported").hidden = false;
+      throw new Error("unsupported");
+    }
+    $("state").hidden = false;
+
+    await navigator.serviceWorker.register("/sw.js", { type: "module" });
+    await navigator.serviceWorker.ready;
+
+    async function chooseFolder() {
+      const handle = await showDirectoryPicker({ id: "swerve", mode: "read" });
+      await withStore("readwrite", (s) => s.put(handle, "root"));
+      location.href = "/";
+    }
+
+    async function renderActions() {
+      $("actions").replaceChildren();
+      const root = await withStore("readonly", (s) => s.get("root"));
+      let granted = false;
+      if (root) {
+        const perm = await root.queryPermission({ mode: "read" });
+        granted = perm === "granted";
+      }
+
+      if (!root) {
+        setStatus("Not serving anything yet.");
+        addButton("Choose folder", chooseFolder, { primary: true, icon: true });
+        return;
+      }
+
+      if (granted) {
+        setStatus(`Serving "${root.name}".`);
+        addButton("Open site", () => (location.href = "/"), { primary: true });
+      } else {
+        setStatus(`"${root.name}" needs permission again.`);
+        addButton(
+          "Grant access",
+          () => root.requestPermission({ mode: "read" }).then(renderActions),
+          { primary: true },
+        );
+      }
+      addButton("Change folder", chooseFolder);
+      addButton("Turn off", () => (location.href = "/~swerve/off"));
+    }
+    renderActions();
+  </script>
+</html>
